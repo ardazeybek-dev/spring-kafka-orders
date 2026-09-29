@@ -24,8 +24,9 @@ public class OrderEventListener {
     @KafkaListener(topics = KafkaConfig.ORDERS_TOPIC)
     public void onOrderCreated(OrderCreatedEvent event) {
         log.info("Received {}", event);
-        StockResultEvent result = inventoryService.reserveStock(event);
-        kafkaTemplate.send(KafkaConfig.STOCK_RESULTS_TOPIC, String.valueOf(event.orderId()), result);
-        log.info("Order {} -> {}", event.orderId(), result.approved() ? "approved" : "rejected: " + result.reason());
+        inventoryService.reserveStock(event).ifPresentOrElse(result -> {
+            kafkaTemplate.send(KafkaConfig.STOCK_RESULTS_TOPIC, String.valueOf(event.orderId()), result);
+            log.info("Order {} -> {}", event.orderId(), result.approved() ? "approved" : "rejected: " + result.reason());
+        }, () -> log.info("Skipping duplicate event {}", event.eventId()));
     }
 }

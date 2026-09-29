@@ -10,6 +10,7 @@ spring:
     console:
       enabled: true
   jpa:
+    open-in-view: false
     # Run data.sql after Hibernate has created the tables.
     defer-datasource-initialization: true
   kafka:
@@ -18,8 +19,11 @@ spring:
       group-id: inventory-service
       auto-offset-reset: earliest
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      # ErrorHandlingDeserializer catches bad payloads ("poison pills") and hands them to the
+      # error handler instead of failing the consumer on every poll.
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
       properties:
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JsonDeserializer
         spring.json.use.type.headers: false
         spring.json.value.default.type: com.ardazeybek.inventory.event.OrderCreatedEvent
     producer:
