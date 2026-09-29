@@ -1,5 +1,29 @@
 server:
   port: 8082
+
 spring:
   application:
     name: inventory-service
+  datasource:
+    url: jdbc:h2:mem:inventory
+  h2:
+    console:
+      enabled: true
+  jpa:
+    # Run data.sql after Hibernate has created the tables.
+    defer-datasource-initialization: true
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: inventory-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        spring.json.use.type.headers: false
+        spring.json.value.default.type: com.ardazeybek.inventory.event.OrderCreatedEvent
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      properties:
+        spring.json.add.type.headers: false

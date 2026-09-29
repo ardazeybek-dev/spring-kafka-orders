@@ -1,10 +1,12 @@
 package com.ardazeybek.order;
 
 import com.ardazeybek.order.event.OrderCreatedEvent;
+import com.ardazeybek.order.event.StockResultEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -39,6 +41,22 @@ public class OrderService {
                     }
                 });
         return order;
+    }
+
+    /**
+     * Setting a final status is naturally idempotent: applying the same result twice leaves the
+     * order in the same state, so this side needs no processed-event bookkeeping.
+     */
+    @Transactional
+    public void applyStockResult(StockResultEvent result) {
+        orderRepository.findById(result.orderId()).ifPresentOrElse(order -> {
+            if (result.approved()) {
+                order.confirm();
+            } else {
+                order.reject(result.reason());
+            }
+            log.info("Order {} is now {}", order.getId(), order.getStatus());
+        }, () -> log.warn("Stock result for unknown order {}", result.orderId()));
     }
 
     public Optional<Order> findOrder(Long id) {

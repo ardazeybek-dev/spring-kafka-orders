@@ -17,3 +17,11 @@ spring:
       properties:
         # Plain JSON without Java class names in headers, so the consumer does not need our classes.
         spring.json.add.type.headers: false
+    consumer:
+      group-id: order-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        spring.json.use.type.headers: false
+        spring.json.value.default.type: com.ardazeybek.order.event.StockResultEvent
