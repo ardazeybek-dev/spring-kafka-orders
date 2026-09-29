@@ -1,11 +1,13 @@
 # 📦 Spring Kafka Orders
 
+[![CI](https://github.com/ardazeybek-dev/spring-kafka-orders/actions/workflows/ci.yml/badge.svg)](https://github.com/ardazeybek-dev/spring-kafka-orders/actions/workflows/ci.yml)
+
 Two Spring Boot microservices that talk to each other only through Apache Kafka. An order is placed over
 REST, the inventory service reserves stock asynchronously, and the result flows back to update the order.
 
 The project is intentionally small, but it covers the parts of Kafka that matter in real systems:
-message keys and partition ordering, consumer groups, retries, a dead letter topic, poison-pill
-messages and idempotent consumers — each one triggered by hand and covered by a test.
+message keys and partition ordering, consumer groups consuming partitions in parallel, retries, a dead
+letter topic, poison-pill messages and idempotent consumers — each one triggered by hand and covered by a test.
 
 ## 🛠 Tech Stack
 
@@ -17,6 +19,7 @@ messages and idempotent consumers — each one triggered by hand and covered by 
 | Database       | H2 (in-memory, one per service)                  |
 | Monitoring     | Kafka UI (kafbat)                                |
 | Build / tests  | Maven Wrapper, JUnit 5, Mockito, EmbeddedKafka   |
+| CI / runtime   | GitHub Actions, Docker Compose                   |
 
 ## 🏗 Architecture
 
@@ -55,7 +58,7 @@ sequenceDiagram
     O->>K: OrderCreated → "orders"
     O-->>C: 201 {status: PENDING}
     K->>I: OrderCreated
-    I->>I: check eventId, reserve stock (one transaction)
+    I->>I: check eventId, lock product row, reserve stock (one transaction)
     I->>K: StockResult → "stock-results"
     K->>O: StockResult
     O->>O: status = CONFIRMED / REJECTED
@@ -72,12 +75,19 @@ sequenceDiagram
 | `orders.DLT`    | inventory-service | — (inspect in Kafka UI)             | original record + `kafka_dlt-*` error headers      |
 
 All topics have 3 partitions and are created on startup by the services (`NewTopic` beans).
+Both services consume with `concurrency: 3` — one listener thread per partition.
 Events are plain JSON without Java type headers, so the services share a contract, not a library.
 
 ## 🚀 Running it
 
-**Prerequisites:** Java 17 and Docker. Maven is not needed — the Maven Wrapper downloads it.
-On Windows, use `mvnw.cmd` instead of `./mvnw`.
+**Option A — everything in Docker** (only Docker needed):
+
+```bash
+docker compose --profile app up -d --build
+```
+
+**Option B — services on the host** (Java 17 + Docker; handy while changing code). Maven is not needed —
+the Maven Wrapper downloads it. On Windows, use `mvnw.cmd` instead of `./mvnw`.
 
 ```bash
 # 1. Kafka + Kafka UI
@@ -121,7 +131,8 @@ produce() { docker exec -i kafka /opt/kafka/bin/kafka-console-producer.sh \
 ```
 
 **Duplicate delivery (idempotency)** — send an event whose `eventId` was already processed. The inventory
-logs `Skipping duplicate event ...` and the stock does not change.
+logs `Duplicate event same-id, returning the stored result`: the result is published again, but the stock
+does not change a second time.
 
 ```bash
 echo '7|{"eventId":"same-id","orderId":7,"productId":"KEYBOARD","quantity":1}' | produce
@@ -154,17 +165,20 @@ Open `orders.DLT` in Kafka UI to see both records and their `kafka_dlt-exception
 | Test | Type | What it proves |
 |---|---|---|
 | `OrderServiceTest` | Unit | Order is saved as `PENDING` and published with key = orderId; results confirm/reject it |
-| `InventoryServiceTest` | Unit | Stock is reserved or rejected correctly; a known `eventId` is skipped; bad quantity throws |
-| `InventoryKafkaIntegrationTest` | EmbeddedKafka | Duplicate event reserves stock once; malformed JSON lands in the DLT; a failing event is retried and dead-lettered |
+| `OrderKafkaIntegrationTest` | EmbeddedKafka | `POST /orders` publishes plain JSON keyed by orderId; a result on `stock-results` updates the status |
+| `InventoryServiceTest` | Unit | Stock is reserved or rejected correctly; a known `eventId` gets its stored result back; bad quantity throws |
+| `InventoryKafkaIntegrationTest` | EmbeddedKafka | Duplicate event reserves stock once; 12 parallel orders for 5 items approve exactly 5; malformed JSON lands in the DLT; a failing event is retried and dead-lettered |
 
-The integration test runs the real listener, error handler and database against an in-memory broker,
-so it needs no Docker.
+The integration tests run the real listeners, error handler and database against an in-memory broker,
+so they need no Docker. The same `./mvnw verify` runs on every push in GitHub Actions.
 
 ## 📁 Project Structure
 
 ```
 spring-kafka-orders/
-├── docker-compose.yml          Kafka (KRaft) + Kafka UI
+├── docker-compose.yml          Kafka (KRaft) + Kafka UI; both services under the "app" profile
+├── Dockerfile                  multi-stage build, shared by both services (SERVICE build arg)
+├── .github/workflows/ci.yml    runs all tests on push
 ├── pom.xml                     parent: Spring Boot, shared dependencies
 ├── order-service/
 │   └── src/main/java/com/ardazeybek/order/
@@ -177,6 +191,7 @@ spring-kafka-orders/
     └── src/main/java/com/ardazeybek/inventory/
         ├── OrderEventListener  consumes "orders", publishes "stock-results"
         ├── InventoryService    idempotency check + stock reservation
+        ├── ProductRepository   row lock (SELECT ... FOR UPDATE)
         ├── KafkaConfig         topics, DefaultErrorHandler + DeadLetterPublishingRecoverer
         ├── Product, ProcessedEvent
         └── event/
@@ -192,11 +207,15 @@ No environment variables are required; everything runs on the defaults in each `
   (key = `orderId`) go to the same partition. Ordering is guaranteed only within a partition.
 - **Consumer group & offsets** — consumers sharing a `group-id` split the partitions between them; each
   group tracks its own committed offset per partition, so a restarted service resumes where it stopped.
+- **Parallel consumers need database locking** — with `concurrency: 3`, orders for the same product can
+  arrive on different partitions at the same moment. Kafka orders messages per key, not per database row,
+  so the product row is locked with `SELECT ... FOR UPDATE`. Without it the race test sold 11 items out of 5.
 - **At-least-once delivery** — a message can be delivered again (e.g. the service crashed after processing
   but before committing the offset). Consumers must be designed for that.
-- **Idempotent consumer** — inventory stores every processed `eventId` in the same database transaction
-  as the stock change, so a redelivered event is detected and skipped. The order side needs no such table:
-  setting a final status twice has the same effect as setting it once.
+- **Idempotent consumer** — inventory stores every processed `eventId`, with the result it decided, in the
+  same database transaction as the stock change. A redelivered event gets the stored result again without
+  touching the stock, so a crash between committing and publishing heals itself. The order side needs no
+  such table: setting a final status twice has the same effect as setting it once.
 - **Retry and dead letter topic** — `DefaultErrorHandler` retries a failing record with a `FixedBackOff`,
   then `DeadLetterPublishingRecoverer` moves it to `orders.DLT` so one bad record cannot block a partition.
 - **Poison pills** — `ErrorHandlingDeserializer` turns a payload that cannot be deserialized into an error
@@ -208,9 +227,6 @@ Kept out on purpose to keep the code small; each is a natural next step.
 
 - **Dual write:** order-service saves to its database and then publishes to Kafka. If the process dies
   between the two, the order stays `PENDING`. The standard fix is the *transactional outbox* pattern.
-- **Duplicate result not re-sent:** if inventory commits the stock change but crashes before publishing
-  the result, the redelivered event is skipped as a duplicate and no result is sent. Storing the result
-  with the processed event (or an outbox) would fix this.
 - **Retrying non-transient errors:** the negative-quantity example is retried to make retries easy to
   see; in production, validation errors would be marked non-retryable and sent to the DLT directly.
 - **In-memory H2:** data is lost on restart. Fine for a demo, not for anything else.
@@ -223,5 +239,7 @@ Kept out on purpose to keep the code small; each is a natural next step.
   new order ids start at 1 again → restart Kafka too: `docker compose down && docker compose up -d`.
 - **Dead-lettered records go to `orders-dlt` instead of `orders.DLT`** → the recoverer's default topic
   name differs between versions → pass an explicit destination resolver (see `inventory-service` `KafkaConfig`).
+- **`./mvnw: Permission denied` on Linux/macOS or in CI** → a wrapper added from Windows is committed without
+  the executable bit → `git update-index --chmod=+x mvnw`.
 - **`docker exec kafka /opt/kafka/bin/...` fails with `C:/Program Files/Git/opt/...` in Git Bash** → Git Bash
   rewrites Unix paths → prefix the command with `MSYS_NO_PATHCONV=1` (only for that command, it breaks `mvnw`).
