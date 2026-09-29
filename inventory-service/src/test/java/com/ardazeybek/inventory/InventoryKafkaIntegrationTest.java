@@ -62,18 +62,16 @@ class InventoryKafkaIntegrationTest {
     }
 
     @Test
-    void duplicateEventReservesStockOnlyOnce() {
+    void duplicateEventReservesStockOnceButIsAnsweredBothTimes() {
         int stockBefore = stockOf("KEYBOARD");
         String event = orderCreated("dup-1", 100, "KEYBOARD", 2);
 
         send("100", event);
         send("100", event);
-        // Same key -> same partition -> processed after the two above. Once its result
-        // arrives we know the duplicate has been handled too.
-        send("100", orderCreated("marker-1", 100, "MOUSE", 1));
 
         List<ConsumerRecord<String, String>> results = pollUntil(KafkaConfig.STOCK_RESULTS_TOPIC, "100", 2);
 
+        // Both deliveries get the same answer, but only the first one changed the stock.
         assertThat(results).hasSize(2);
         assertThat(results).allSatisfy(r -> assertThat(r.value()).contains("\"approved\":true"));
         assertThat(stockOf("KEYBOARD")).isEqualTo(stockBefore - 2);

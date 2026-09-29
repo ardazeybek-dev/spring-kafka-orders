@@ -34,9 +34,9 @@ class InventoryServiceTest {
         Product keyboard = new Product("KEYBOARD", 10);
         when(productRepository.findById("KEYBOARD")).thenReturn(Optional.of(keyboard));
 
-        Optional<StockResultEvent> result = inventoryService.reserveStock(event("e-1", "KEYBOARD", 3));
+        StockResultEvent result = inventoryService.reserveStock(event("e-1", "KEYBOARD", 3));
 
-        assertThat(result).contains(StockResultEvent.approved(1L));
+        assertThat(result).isEqualTo(StockResultEvent.approved(1L));
         assertThat(keyboard.getStock()).isEqualTo(7);
         verify(processedEventRepository).save(any(ProcessedEvent.class));
     }
@@ -46,9 +46,9 @@ class InventoryServiceTest {
         Product monitor = new Product("MONITOR", 1);
         when(productRepository.findById("MONITOR")).thenReturn(Optional.of(monitor));
 
-        Optional<StockResultEvent> result = inventoryService.reserveStock(event("e-2", "MONITOR", 2));
+        StockResultEvent result = inventoryService.reserveStock(event("e-2", "MONITOR", 2));
 
-        assertThat(result).contains(StockResultEvent.rejected(1L, "Insufficient stock"));
+        assertThat(result).isEqualTo(StockResultEvent.rejected(1L, "Insufficient stock"));
         assertThat(monitor.getStock()).isEqualTo(1);
     }
 
@@ -56,18 +56,19 @@ class InventoryServiceTest {
     void rejectsUnknownProduct() {
         when(productRepository.findById("LAPTOP")).thenReturn(Optional.empty());
 
-        Optional<StockResultEvent> result = inventoryService.reserveStock(event("e-3", "LAPTOP", 1));
+        StockResultEvent result = inventoryService.reserveStock(event("e-3", "LAPTOP", 1));
 
-        assertThat(result).contains(StockResultEvent.rejected(1L, "Unknown product"));
+        assertThat(result).isEqualTo(StockResultEvent.rejected(1L, "Unknown product"));
     }
 
     @Test
-    void skipsAnEventThatWasAlreadyProcessed() {
-        when(processedEventRepository.existsById("e-4")).thenReturn(true);
+    void returnsTheStoredResultForAnEventThatWasAlreadyProcessed() {
+        var stored = new ProcessedEvent("e-4", StockResultEvent.rejected(1L, "Insufficient stock"));
+        when(processedEventRepository.findById("e-4")).thenReturn(Optional.of(stored));
 
-        Optional<StockResultEvent> result = inventoryService.reserveStock(event("e-4", "KEYBOARD", 1));
+        StockResultEvent result = inventoryService.reserveStock(event("e-4", "KEYBOARD", 1));
 
-        assertThat(result).isEmpty();
+        assertThat(result).isEqualTo(StockResultEvent.rejected(1L, "Insufficient stock"));
         verifyNoInteractions(productRepository);
         verify(processedEventRepository, never()).save(any());
     }
