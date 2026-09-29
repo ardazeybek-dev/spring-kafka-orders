@@ -32,7 +32,7 @@ class InventoryServiceTest {
     @Test
     void approvesAndReservesStockWhenEnoughIsAvailable() {
         Product keyboard = new Product("KEYBOARD", 10);
-        when(productRepository.findById("KEYBOARD")).thenReturn(Optional.of(keyboard));
+        when(productRepository.findForUpdate("KEYBOARD")).thenReturn(Optional.of(keyboard));
 
         StockResultEvent result = inventoryService.reserveStock(event("e-1", "KEYBOARD", 3));
 
@@ -44,7 +44,7 @@ class InventoryServiceTest {
     @Test
     void rejectsWhenStockIsInsufficient() {
         Product monitor = new Product("MONITOR", 1);
-        when(productRepository.findById("MONITOR")).thenReturn(Optional.of(monitor));
+        when(productRepository.findForUpdate("MONITOR")).thenReturn(Optional.of(monitor));
 
         StockResultEvent result = inventoryService.reserveStock(event("e-2", "MONITOR", 2));
 
@@ -54,7 +54,7 @@ class InventoryServiceTest {
 
     @Test
     void rejectsUnknownProduct() {
-        when(productRepository.findById("LAPTOP")).thenReturn(Optional.empty());
+        when(productRepository.findForUpdate("LAPTOP")).thenReturn(Optional.empty());
 
         StockResultEvent result = inventoryService.reserveStock(event("e-3", "LAPTOP", 1));
 

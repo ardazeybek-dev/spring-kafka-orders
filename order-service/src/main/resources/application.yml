@@ -28,3 +28,6 @@ spring:
         spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JsonDeserializer
         spring.json.use.type.headers: false
         spring.json.value.default.type: com.ardazeybek.order.event.StockResultEvent
+    listener:
+      # Safe without locks: results are keyed by orderId, so one order is always handled by one thread.
+      concurrency: 3

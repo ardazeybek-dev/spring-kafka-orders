@@ -38,7 +38,7 @@ public class InventoryService {
             return alreadyProcessed.get().toResult();
         }
 
-        StockResultEvent result = productRepository.findById(event.productId())
+        StockResultEvent result = productRepository.findForUpdate(event.productId())
                 .map(product -> product.reserve(event.quantity())
                         ? StockResultEvent.approved(event.orderId())
                         : StockResultEvent.rejected(event.orderId(), "Insufficient stock"))
