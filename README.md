@@ -7,7 +7,7 @@ REST, the inventory service reserves stock asynchronously, and the result flows 
 
 The project is intentionally small, but it covers the parts of Kafka that matter in real systems:
 message keys and partition ordering, consumer groups consuming partitions in parallel, retries, a dead
-letter topic, poison-pill messages and idempotent consumers — each one triggered by hand and covered by a test.
+letter topic, poison-pill messages, idempotent consumers and a transactional outbox — each one triggered by hand and covered by a test.
 
 ## 🛠 Tech Stack
 
@@ -27,7 +27,8 @@ letter topic, poison-pill messages and idempotent consumers — each one trigger
 flowchart LR
     client([curl / client])
     subgraph order-service :8081
-        api[REST API] --> odb[(H2 orders)]
+        api[REST API] -->|one transaction| odb[(H2 orders +<br/>outbox)]
+        odb --> pub[outbox publisher]
         srl[stock-results listener] --> odb
     end
     subgraph Kafka
@@ -40,7 +41,7 @@ flowchart LR
     end
 
     client -->|POST /orders| api
-    api -->|OrderCreated<br/>key = orderId| orders
+    pub -->|OrderCreated<br/>key = orderId| orders
     orders --> ol
     ol -->|StockResult<br/>key = orderId| results
     ol -. failed after retries .-> dlt
@@ -54,9 +55,11 @@ sequenceDiagram
     participant K as Kafka
     participant I as inventory-service
     C->>O: POST /orders {productId, quantity}
-    O->>O: save order (PENDING)
-    O->>K: OrderCreated → "orders"
+    O->>O: save order (PENDING) + outbox message (one transaction)
     O-->>C: 201 {status: PENDING}
+    O->>K: OrderCreated → "orders"
+    K-->>O: confirmed
+    O->>O: delete outbox message
     K->>I: OrderCreated
     I->>I: check eventId, lock product row, reserve stock (one transaction)
     I->>K: StockResult → "stock-results"
@@ -147,6 +150,16 @@ apart, and then published to `orders.DLT`. The consumer carries on with the next
 echo '8|{"eventId":"bad-qty","orderId":8,"productId":"KEYBOARD","quantity":-1}' | produce
 ```
 
+**Kafka is down** — orders are still accepted. They stay `PENDING` in the database together with their
+event, and are published in order once the broker is back.
+
+```bash
+docker stop kafka
+curl -X POST localhost:8081/orders -H "Content-Type: application/json" -d '{"productId":"MOUSE","quantity":1}'
+docker start kafka
+curl localhost:8081/orders/2   # use the id from the POST; CONFIRMED a few seconds later
+```
+
 **Poison pill** — a payload that is not valid JSON cannot be fixed by retrying, so it goes to `orders.DLT`
 immediately, byte for byte as it was sent.
 
@@ -164,7 +177,9 @@ Open `orders.DLT` in Kafka UI to see both records and their `kafka_dlt-exception
 
 | Test | Type | What it proves |
 |---|---|---|
-| `OrderServiceTest` | Unit | Order is saved as `PENDING` and published with key = orderId; results confirm/reject it |
+| `OrderServiceTest` | Unit | Order is saved as `PENDING` with an outbox message keyed by orderId; results confirm/reject it |
+| `OutboxPublisherTest` | Unit | A message is deleted only after the broker confirmed it; a failed one stays and holds back the next |
+| `OutboxIntegrationTest` | EmbeddedKafka | An order placed without a broker is published once there is one; if the event cannot be saved, neither is the order |
 | `OrderKafkaIntegrationTest` | EmbeddedKafka | `POST /orders` publishes plain JSON keyed by orderId; a result on `stock-results` updates the status |
 | `InventoryServiceTest` | Unit | Stock is reserved or rejected correctly; a known `eventId` gets its stored result back; bad quantity throws |
 | `InventoryKafkaIntegrationTest` | EmbeddedKafka | Duplicate event reserves stock once; 12 parallel orders for 5 items approve exactly 5; malformed JSON lands in the DLT; a failing event is retried and dead-lettered |
@@ -183,7 +198,9 @@ spring-kafka-orders/
 ├── order-service/
 │   └── src/main/java/com/ardazeybek/order/
 │       ├── OrderController     POST /orders, GET /orders/{id}
-│       ├── OrderService        save + publish, apply stock results
+│       ├── OrderService        save order + outbox message, apply stock results
+│       ├── OutboxPublisher     sends the saved messages, deletes them once confirmed
+│       ├── OutboxMessage, OutboxRepository
 │       ├── StockResultListener consumes "stock-results"
 │       ├── KafkaConfig         topic definitions
 │       └── event/              OrderCreatedEvent, StockResultEvent
@@ -212,6 +229,10 @@ No environment variables are required; everything runs on the defaults in each `
   so the product row is locked with `SELECT ... FOR UPDATE`. Without it the race test sold 11 items out of 5.
 - **At-least-once delivery** — a message can be delivered again (e.g. the service crashed after processing
   but before committing the offset). Consumers must be designed for that.
+- **Transactional outbox** — a database and Kafka cannot be changed in one transaction. If the order were
+  saved first and published after, a crash in between would lose the event. So the event is saved as a row
+  next to the order, and `OutboxPublisher` sends it from there. A crash after sending but before deleting
+  the row sends the same `eventId` again, which the idempotent consumer recognizes.
 - **Idempotent consumer** — inventory stores every processed `eventId`, with the result it decided, in the
   same database transaction as the stock change. A redelivered event gets the stored result again without
   touching the stock, so a crash between committing and publishing heals itself. The order side needs no
@@ -225,11 +246,11 @@ No environment variables are required; everything runs on the defaults in each `
 
 Kept out on purpose to keep the code small; each is a natural next step.
 
-- **Dual write:** order-service saves to its database and then publishes to Kafka. If the process dies
-  between the two, the order stays `PENDING`. The standard fix is the *transactional outbox* pattern.
+- **One publisher:** two order-service instances would both read the outbox and send messages twice. That is
+  harmless for the stock, but wasteful; `SELECT ... FOR UPDATE SKIP LOCKED` or change data capture solves it.
 - **Retrying non-transient errors:** the negative-quantity example is retried to make retries easy to
   see; in production, validation errors would be marked non-retryable and sent to the DLT directly.
-- **In-memory H2:** data is lost on restart. Fine for a demo, not for anything else.
+- **In-memory H2:** data, including unsent outbox messages, is lost on restart. Fine for a demo, not for anything else.
 
 ## ⚠️ Pitfalls
 

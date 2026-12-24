@@ -15,10 +15,13 @@ spring:
     bootstrap-servers: localhost:9092
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
-      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      # The outbox already holds plain JSON, so the consumer does not need our classes.
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
       properties:
-        # Plain JSON without Java class names in headers, so the consumer does not need our classes.
-        spring.json.add.type.headers: false
+        # Give up on a send after 10 seconds; the outbox tries again.
+        max.block.ms: 5000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
     consumer:
       group-id: order-service
       auto-offset-reset: earliest
