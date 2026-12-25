@@ -9,6 +9,10 @@ spring:
   h2:
     console:
       enabled: true
+  jackson:
+    deserialization:
+      # Refuse a quantity of 1.9 instead of ordering 1.
+      accept-float-as-int: false
   jpa:
     open-in-view: false
   kafka:
