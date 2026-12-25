@@ -1,5 +1,6 @@
 package com.ardazeybek.order;
 
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -12,10 +13,13 @@ import jakarta.persistence.Table;
 @Table(name = "orders")
 public class Order {
 
+    static final int MAX_PRODUCT_ID_LENGTH = 255;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(length = MAX_PRODUCT_ID_LENGTH)
     private String productId;
 
     private int quantity;

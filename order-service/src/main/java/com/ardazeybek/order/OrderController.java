@@ -28,6 +28,10 @@ public class OrderController {
         if (request.productId() == null || request.productId().isBlank() || request.quantity() <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "productId is required and quantity must be > 0");
         }
+        if (request.productId().length() > Order.MAX_PRODUCT_ID_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "productId must be at most " + Order.MAX_PRODUCT_ID_LENGTH + " characters");
+        }
         Order order = orderService.createOrder(request.productId(), request.quantity());
         return ResponseEntity.status(HttpStatus.CREATED).body(order);
     }
