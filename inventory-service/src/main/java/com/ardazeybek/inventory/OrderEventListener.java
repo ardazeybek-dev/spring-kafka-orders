@@ -25,7 +25,9 @@ public class OrderEventListener {
     public void onOrderCreated(OrderCreatedEvent event) {
         log.info("Received {}", event);
         StockResultEvent result = inventoryService.reserveStock(event);
-        kafkaTemplate.send(KafkaConfig.STOCK_RESULTS_TOPIC, String.valueOf(event.orderId()), result);
+        // Wait for the broker: returning commits the offset, and a result lost after that
+        // would leave the order PENDING forever. A failure here makes the record be retried.
+        kafkaTemplate.send(KafkaConfig.STOCK_RESULTS_TOPIC, String.valueOf(event.orderId()), result).join();
         log.info("Order {} -> {}", event.orderId(), result.approved() ? "approved" : "rejected: " + result.reason());
     }
 }

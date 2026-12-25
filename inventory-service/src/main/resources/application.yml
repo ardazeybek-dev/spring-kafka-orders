@@ -31,6 +31,10 @@ spring:
       value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
       properties:
         spring.json.add.type.headers: false
+        # The listener waits for each send, so give up after 10 seconds instead of the default 2 minutes.
+        max.block.ms: 5000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
     listener:
       # One consumer thread per partition of "orders".
       concurrency: 3

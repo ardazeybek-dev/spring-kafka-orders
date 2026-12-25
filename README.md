@@ -181,6 +181,7 @@ Open `orders.DLT` in Kafka UI to see both records and their `kafka_dlt-exception
 | `OutboxPublisherTest` | Unit | A message is deleted only after the broker confirmed it; a failed one stays and holds back the next |
 | `OutboxIntegrationTest` | EmbeddedKafka | An order placed without a broker is published once there is one; if the event cannot be saved, neither is the order |
 | `OrderKafkaIntegrationTest` | EmbeddedKafka | `POST /orders` publishes plain JSON keyed by orderId; a result on `stock-results` updates the status |
+| `OrderEventListenerTest` | Unit | A stock result the broker did not confirm fails the record, so it is retried instead of lost |
 | `InventoryServiceTest` | Unit | Stock is reserved or rejected correctly; a known `eventId` gets its stored result back; bad quantity throws |
 | `InventoryKafkaIntegrationTest` | EmbeddedKafka | Duplicate event reserves stock once; 12 parallel orders for 5 items approve exactly 5; malformed JSON lands in the DLT; a failing event is retried and dead-lettered |
 
